@@ -11,7 +11,7 @@ for tighter NCCL integration.
 """
 from __future__ import annotations
 
-from typing import Iterable, Optional
+from typing import Iterable, Optional, cast
 
 import torch.distributed as dist
 from torch import Tensor
@@ -56,7 +56,7 @@ def make_subgroup(ranks: Iterable[int]) -> dist.ProcessGroup:
     in practice; Phase 2 explores a non-collective alternative."""
     if not is_initialized():
         raise RuntimeError("torch.distributed not initialized")
-    return dist.new_group(ranks=sorted(ranks))
+    return cast(dist.ProcessGroup, dist.new_group(ranks=sorted(ranks)))
 
 
 def all_reduce_subset(
