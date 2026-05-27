@@ -17,7 +17,8 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import threading
-from typing import Any
+from collections.abc import Callable
+from typing import Any, cast
 
 import torch
 import torch.nn as nn
@@ -25,7 +26,7 @@ import torch.nn as nn
 from tsugi_kpool.aggregator import AggregationDecision, BufferConvergenceAggregator
 from tsugi_kpool.config import KPoolLoraConfig
 from tsugi_kpool.diagnostics import DiagnosticsWriter
-from tsugi_kpool.router import adapter_names, attach_router
+from tsugi_kpool.router import KPoolRouter, adapter_names, attach_router
 from tsugi_kpool.sideband import Sideband
 
 
@@ -171,7 +172,7 @@ def _install_backward_hooks(
             original_requires_grad = p.requires_grad
             if not original_requires_grad:
                 p.requires_grad_(True)
-            handle = p.register_hook(
+            handle = p.register_hook(  # type: ignore[no-untyped-call]  # torch stub gap: Tensor.register_hook is untyped
                 _make_hook(adapter_idx, runtime)
             )
             runtime._hook_handles.append(handle)
@@ -179,7 +180,9 @@ def _install_backward_hooks(
                 p.requires_grad_(False)
 
 
-def _make_hook(adapter_idx: int, runtime: _PlesioRuntime):
+def _make_hook(
+    adapter_idx: int, runtime: _PlesioRuntime
+) -> Callable[[torch.Tensor], None]:
     def hook(grad: torch.Tensor) -> None:
         # Push and return None (do not modify the gradient at hook time;
         # the aggregator zeros it later in process_post_backward if the
@@ -252,7 +255,9 @@ def _install_module_backward_hooks(
                     break
 
 
-def _make_activation_hook(adapter_idx: int, runtime: _PlesioRuntime):
+def _make_activation_hook(
+    adapter_idx: int, runtime: _PlesioRuntime
+) -> Callable[["nn.Module", tuple[Any, ...], Any], None]:
     """Forward hook that arms a backward hook on the module's output
     activation. Forward-hook signature: (module, input, output). The
     output is the activation tensor produced by the module's forward;
@@ -261,15 +266,15 @@ def _make_activation_hook(adapter_idx: int, runtime: _PlesioRuntime):
     parameter-gradient reduce-scatter."""
     def forward_hook(
         module: "nn.Module",
-        inputs,  # tuple[Tensor | None, ...]
-        output,
+        inputs: tuple[Any, ...],  # tuple[Tensor | None, ...]
+        output: Any,
     ) -> None:
         if isinstance(output, torch.Tensor) and output.requires_grad:
             def grad_hook(grad: torch.Tensor) -> None:
                 if grad is not None:
                     runtime.aggregator.buffer.push(adapter_idx, grad)
                 return None
-            output.register_hook(grad_hook)
+            output.register_hook(grad_hook)  # type: ignore[no-untyped-call]  # torch stub gap: Tensor.register_hook is untyped
     return forward_hook
 
 
@@ -347,7 +352,7 @@ def apply_kpool_step(model: nn.Module, step: int) -> tuple[int, ...]:
     micro-batch accumulation loop.
 
     Returns the active adapter indices."""
-    router = getattr(model, "_kpool_router", None)
+    router: KPoolRouter | None = getattr(model, "_kpool_router", None)
     if router is None:
         raise RuntimeError("apply_kpool_step called before plesio_init")
     active = router.select(step=step)
@@ -366,7 +371,7 @@ def apply_kpool_step(model: nn.Module, step: int) -> tuple[int, ...]:
     # call to its inner LoraModel via `.base_model`. Toy fixtures
     # without a `base_model` attribute take the direct `set_adapter`
     # path, which accepts a list.
-    target = getattr(underlying, "base_model", None) or underlying
+    target: Any = getattr(underlying, "base_model", None) or underlying
     if hasattr(target, "set_adapter"):
         target.set_adapter(names)
     return active
@@ -440,7 +445,7 @@ def pre_forward_step(
         step=step,
         active=list(active),
     )
-    return no_sync()
+    return cast("contextlib.AbstractContextManager[Any]", no_sync())
 
 
 def post_backward_step(

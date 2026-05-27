@@ -56,7 +56,8 @@ def make_subgroup(ranks: Iterable[int]) -> dist.ProcessGroup:
     in practice; Phase 2 explores a non-collective alternative."""
     if not is_initialized():
         raise RuntimeError("torch.distributed not initialized")
-    return dist.new_group(ranks=sorted(ranks))
+    group: dist.ProcessGroup = dist.new_group(ranks=sorted(ranks))
+    return group
 
 
 def all_reduce_subset(
